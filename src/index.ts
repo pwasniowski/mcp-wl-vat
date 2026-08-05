@@ -43,7 +43,13 @@ import {
     isValidDateFormat,
     todayISO,
 } from "./validate.js";
-import { buildSubjectCitation, formatSubject, looksLikeDailyLimitError, type WlSubject } from "./format.js";
+import {
+    buildSubjectCitation,
+    formatSubject,
+    looksLikeDailyLimitError,
+    looksLikeInvalidAccountMessage,
+    type WlSubject,
+} from "./format.js";
 
 // ---------------------------------------------------------------------------
 // HTTP client
@@ -73,7 +79,11 @@ interface WlAccountCheckResult {
 }
 
 class UpstreamError extends Error {
-    constructor(message: string, public readonly isRateLimit: boolean) {
+    constructor(
+        message: string,
+        public readonly isRateLimit: boolean,
+        public readonly isInvalidAccount: boolean = false,
+    ) {
         super(message);
     }
 }
@@ -99,12 +109,16 @@ async function apiGet<T>(path: string): Promise<T> {
             throw new UpstreamError(
                 `HTTP ${res.status} ${res.statusText}: ${bodyText.slice(0, 300)}`,
                 looksLikeDailyLimitError(bodyText),
+                looksLikeInvalidAccountMessage(bodyText),
             );
         }
         // Nawet przy 200 OK niektore wdrozenia tego typu API sygnalizuja limit
-        // w tresci - sprawdzamy tekstowo tak samo.
+        // lub WL-111 w tresci - sprawdzamy tekstowo tak samo.
         if (looksLikeDailyLimitError(bodyText)) {
             throw new UpstreamError(bodyText.slice(0, 300), true);
+        }
+        if (looksLikeInvalidAccountMessage(bodyText)) {
+            throw new UpstreamError(bodyText.slice(0, 300), false, true);
         }
         return JSON.parse(bodyText) as T;
     } finally {
@@ -276,7 +290,6 @@ const TOOLS = [
         },
     },
 ] as const;
-
 const INSTRUCTIONS = `Ten serwer MCP udostepnia polska biala liste podatnikow VAT (Wykaz Podatnikow VAT) przez oficjalne, bezplatne API Ministerstwa Finansow (wl-api.mf.gov.pl). Zero kluczy API - dostep jest publiczny, ale LIMITOWANY.
 
 ## Kolejnosc wywolan
@@ -305,7 +318,8 @@ const INSTRUCTIONS = `Ten serwer MCP udostepnia polska biala liste podatnikow VA
 
 Tool zwraca \`isError: true\` + tekst z prefixem \`[code]\`. Kody:
 - \`missing_arg\` - brakujacy wymagany parametr.
-- \`invalid_nip\` / \`invalid_regon\` / \`invalid_bank_account\` / \`invalid_date\` - zly format lub suma kontrolna. Nie wysylano zapytania do MF, limit dzienny nie zostal zuzyty.
+- \`invalid_nip\` / \`invalid_regon\` / \`invalid_date\` - zly format lub suma kontrolna wykryta LOKALNIE. Nie wysylano zapytania do MF, limit dzienny nie zostal zuzyty.
+- \`invalid_bank_account\` - dwa mozliwe momenty: (a) lokalnie, zla dlugosc (nie 26 cyfr) - limit nie zuzyty; (b) po stronie MF, kod WL-111 - numer ma poprawna dlugosc, ale zla suma kontrolna NRB (potwierdzone empirycznie - ten serwer NIE liczy sam sumy NRB, polega na MF). W tym drugim przypadku zapytanie JUZ zuzylo slot z limitu.
 - \`not_found\` - podmiot nie istnieje w wykazie na podana date (subject=null w odpowiedzi MF). To NIE znaczy "nieaktywny podatnik VAT" - moze nie byc go w rejestrze wcale (np. osoba fizyczna nieprowadzaca dzialalnosci).
 - \`rate_limit_daily\` - lokalny budzet (search_nip/regon/bank_account) LUB realny limit MF zostal wyczerpany. Nie retry'uj w tej samej sesji - poczekaj do polnocy.
 - \`upstream_error\` - inny blad komunikacji z MF (timeout, 5xx, format odpowiedzi). Retry raz przed surface do uzytkownika.
@@ -532,6 +546,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                     `Ministerstwo Finansow zglosilo wyczerpanie dziennego limitu zapytan: ${err.message}. ` +
                         `Blokada trwa do polnocy i moze obejmowac caly adres IP biura.`,
                     "rate_limit_daily",
+                );
+            }
+            if (err.isInvalidAccount) {
+                return errorResult(
+                    `MF odrzucilo numer rachunku jako niepoprawny (WL-111 - bledna suma kontrolna NRB), ` +
+                        `mimo poprawnej dlugosci 26 cyfr: ${err.message}. To nie jest blad tego serwera - ` +
+                        `sprawdz, czy numer rachunku zostal skopiowany poprawnie z faktury/dokumentu.`,
+                    "invalid_bank_account",
                 );
             }
             return errorResult(

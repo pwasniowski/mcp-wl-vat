@@ -1,0 +1,46 @@
+{
+  "name": "@legal-link/mcp-wl-vat",
+  "version": "1.0.0",
+  "description": "MCP server - polska biala lista podatnikow VAT przez oficjalne API Ministerstwa Finansow (wl-api.mf.gov.pl)",
+  "main": "dist/index.js",
+  "type": "module",
+  "bin": {
+    "mcp-wl-vat": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "drift": "node test/drift.mjs",
+    "test:offline": "node test/offline.mjs",
+    "smoke": "node test/smoke.mjs",
+    "test": "npm run drift && npm run test:offline"
+  },
+  "keywords": [
+    "mcp",
+    "vat",
+    "biala-lista",
+    "nip",
+    "regon",
+    "poland",
+    "ministry-of-finance",
+    "legal-link"
+  ],
+  "author": "Piotr Waśniowski <Legal Link>",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "tsx": "^4.19.3",
+    "@types/node": "^20.14.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

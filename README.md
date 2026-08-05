@@ -74,7 +74,6 @@ npm run drift # offline - spójność INSTRUCTIONS/TOOLS/ErrorCode
 npm run test:offline # offline - walidacja sum kontrolnych, formatowanie
 npm run smoke # LIVE - wl-api.mf.gov.pl, zużywa realny dzienny limit
 
-
 ## Konfiguracja Claude Desktop
 
 ```json

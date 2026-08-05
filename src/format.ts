@@ -87,6 +87,18 @@ Wyszukiwarka: ${WL_SEARCH_URL}`;
 }
 
 /**
+ * Wykrywanie bledu WL-111 ("Nieprawidlowy numer konta bankowego") - potwierdzone
+ * NA ZYWO w praktyce (2026-08-05): MF sprawdza sume kontrolna NRB po swojej
+ * stronie i odrzuca zmyslone/bledne numery tym kodem, NIEZALEZNIE od tego, ze
+ * maja poprawna dlugosc 26 cyfr. Ten serwer nie implementuje sam sumy kontrolnej
+ * NRB (mod 97 ze skomplikowanym formatowaniem liter PL) - polega na tym, ze
+ * MF i tak to sprawdzi, i tylko czytelnie etykietuje jej odpowiedz.
+ */
+export function looksLikeInvalidAccountMessage(message: string): boolean {
+    return /WL-111/i.test(message) || /nieprawid[lł]owy numer (konta|rachunku)/i.test(message);
+}
+
+/**
  * Wykrywanie komunikatu o wyczerpanym dziennym limicie. UWAGA: dokladny
  * format bledu MF (kod "WL-191" wg wpisow na forach branzowych) NIE zostal
  * zweryfikowany na zywym API w tym repo - sandbox, w ktorym to pisze, nie ma

@@ -13,7 +13,12 @@ import {
     isValidBankAccountFormat,
     isValidDateFormat,
 } from "../dist/validate.js";
-import { buildSubjectCitation, formatSubject, looksLikeDailyLimitError } from "../dist/format.js";
+import {
+    buildSubjectCitation,
+    formatSubject,
+    looksLikeDailyLimitError,
+    looksLikeInvalidAccountMessage,
+} from "../dist/format.js";
 
 let passed = 0;
 function check(label, fn) {
@@ -119,6 +124,23 @@ check("Zwykly blad 'not found' NIE jest false-positive jako limit", () => {
 
 check("Komunikat z 'limit' ale bez slowa o dobie/wyczerpaniu nie jest false-positive", () => {
     assert.equal(looksLikeDailyLimitError("There is a limit of 26 digits for bank account."), false);
+});
+
+// --- Detekcja WL-111 (potwierdzone na zywo 2026-08-05: MF odrzuca zla sume
+// kontrolna NRB tym kodem, niezaleznie od poprawnej dlugosci 26 cyfr) ---
+check("Komunikat z kodem WL-111 wykryty jako nieprawidlowy rachunek", () => {
+    assert.equal(
+        looksLikeInvalidAccountMessage("Blad: WL-111 - Nieprawidlowy numer konta bankowego"),
+        true,
+    );
+});
+
+check("Polski tekst 'nieprawidlowy numer konta' wykryty bez kodu WL-111", () => {
+    assert.equal(looksLikeInvalidAccountMessage("Podano nieprawidłowy numer konta."), true);
+});
+
+check("Zwykly blad 'not found' NIE jest false-positive jako nieprawidlowy rachunek", () => {
+    assert.equal(looksLikeInvalidAccountMessage("Subject not found."), false);
 });
 
 // --- Formatowanie / citations ---

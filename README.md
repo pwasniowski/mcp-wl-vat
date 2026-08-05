@@ -63,7 +63,7 @@ Dokładny format błędu MF przy przekroczeniu **dziennego limitu zapytań** (sp
 uderzył w ten limit w testach). Detekcja (`looksLikeDailyLimitError` w `src/format.ts`)
 działa na dopasowaniu frazy, nie sztywnego kodu. Jeśli kiedyś faktycznie zobaczysz ten
 błąd w praktyce, sprawdź, czy wykrywanie zadziałało poprawnie — jeśli nie, popraw regex.
-
+```
 ## Build + run
 
 npm install
@@ -73,7 +73,7 @@ npm start # stdio transport
 npm run drift # offline - spójność INSTRUCTIONS/TOOLS/ErrorCode
 npm run test:offline # offline - walidacja sum kontrolnych, formatowanie
 npm run smoke # LIVE - wl-api.mf.gov.pl, zużywa realny dzienny limit
-
+```
 ## Konfiguracja Claude Desktop
 
 ```json

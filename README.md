@@ -63,9 +63,9 @@ Dokładny format błędu MF przy przekroczeniu **dziennego limitu zapytań** (sp
 uderzył w ten limit w testach). Detekcja (`looksLikeDailyLimitError` w `src/format.ts`)
 działa na dopasowaniu frazy, nie sztywnego kodu. Jeśli kiedyś faktycznie zobaczysz ten
 błąd w praktyce, sprawdź, czy wykrywanie zadziałało poprawnie — jeśli nie, popraw regex.
-```
-## Build + run
 
+## Build + run
+```
 npm install
 npm run build
 npm start # stdio transport

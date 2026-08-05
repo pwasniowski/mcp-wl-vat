@@ -10,7 +10,8 @@
  *   2. search_nip na prawdziwym, znanym NIP (ORLEN, 7740001454) -> realne dane
  *   3. search_nip na NIP ze zla suma kontrolna -> blad LOKALNY (invalid_nip),
  *      bez zuzycia limitu dziennego (bo nie powinno nawet wyjsc zapytanie do MF)
- *   4. check_nip_bank_account na ORLEN + zmyslonym numerze konta -> oczekiwane NIE
+ *   4. check_nip_bank_account na ORLEN + zmyslonym numerze konta (same zera) ->
+ *      POTWIERDZONE EMPIRYCZNIE: MF odrzuca to kodem WL-111 (zla suma kontrolna NRB)
  *
  * Usage: node test/smoke.mjs
  */
@@ -101,14 +102,18 @@ async function runSmoke() {
     assertTrue(badNip.isError === true, "isError=true");
     assertTrue(badNipText.startsWith("[invalid_nip]"), "kod bledu invalid_nip (lokalny, przed wyslaniem zapytania)");
 
-    console.log("\nTEST 4: check_nip_bank_account - ORLEN + zmyslony numer konta (oczekiwane NIE)");
+    console.log("\nTEST 4: check_nip_bank_account - ORLEN + zmyslony numer konta (same zera)");
+    // POTWIERDZONE EMPIRYCZNIE (2026-08-05): MF odrzuca numery ze zla suma
+    // kontrolna NRB kodem WL-111, NIEZALEZNIE od poprawnej dlugosci 26 cyfr.
+    // Oczekujemy WIEC bledu invalid_bank_account, NIE wyniku "NIE przypisany".
     const check = await send("tools/call", {
         name: "check_nip_bank_account",
-        arguments: { nip: "7740001454", bank_account: "00000000000000000000000000".slice(0, 26) },
+        arguments: { nip: "7740001454", bank_account: "00000000000000000000000000" },
     });
     const checkText = check.content?.[0]?.text ?? "";
     console.log("  " + checkText.split("\n").slice(0, 3).join("\n  "));
-    assertTrue(!check.isError, "brak isError (zapytanie wykonane, po prostu wynik NIE)");
+    assertTrue(check.isError === true, "isError=true (WL-111 - zla suma kontrolna NRB)");
+    assertTrue(checkText.startsWith("[invalid_bank_account]"), "kod bledu invalid_bank_account (zmapowany z WL-111)");
 
     console.log(`\n--- Podsumowanie: ${failures === 0 ? "wszystkie testy przeszly" : failures + " niepowodzen"} ---`);
     child.kill();

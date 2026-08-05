@@ -45,26 +45,35 @@ niezależnie z tego samego adresu IP.
 Walidacja NIP/REGON/rachunku (z sumami kontrolnymi) odbywa się **przed** wysłaniem
 zapytania — literówka nie zużywa slotu z dziennego budżetu.
 
-## Znane ograniczenie tej implementacji
+## Potwierdzone empirycznie (2026-08-05, live test na produkcyjnym API)
 
-Dokładny format błędu MF przy przekroczeniu limitu (kod `WL-191` wg wpisów na forach
-branżowych) **nie został zweryfikowany na żywym API** — środowisko, w którym ten kod był
-pisany, nie miało dostępu do `wl-api.mf.gov.pl`. Detekcja (`looksLikeDailyLimitError` w
-`src/format.ts`) działa na dopasowaniu frazy, nie sztywnego kodu. **Uruchom
-`npm run smoke` i sprawdź, czy w praktyce to wykrywanie łapie prawdziwy komunikat MF** —
-jeśli nie, popraw regex w `format.ts`.
+- **WL-111** ("Nieprawidłowy numer konta bankowego") — realny kod błędu MF, zwracany gdy
+  numer rachunku ma poprawną długość (26 cyfr) ale błędną sumę kontrolną NRB. Ten serwer
+  **nie liczy sam** sumy kontrolnej NRB (mod 97 z formatowaniem liter PL) — poprawnie
+  mapuje odpowiedź MF na kod `invalid_bank_account`, ale samo zapytanie już zużywa slot
+  z dziennego limitu (w przeciwieństwie do błędów wykrytych czysto lokalnie, np. zła
+  długość czy zły NIP).
+- `search_nip` na prawdziwym NIP (ORLEN, 7740001454) zwraca poprawne dane, zgodne co do
+  NIP/REGON/KRS z tym, co zwraca `mcp-krs`.
+
+## Wciąż niezweryfikowane
+
+Dokładny format błędu MF przy przekroczeniu **dziennego limitu zapytań** (spodziewany kod
+`WL-191` wg wpisów na forach branżowych, nie potwierdzony na żywo — nikt jeszcze nie
+uderzył w ten limit w testach). Detekcja (`looksLikeDailyLimitError` w `src/format.ts`)
+działa na dopasowaniu frazy, nie sztywnego kodu. Jeśli kiedyś faktycznie zobaczysz ten
+błąd w praktyce, sprawdź, czy wykrywanie zadziałało poprawnie — jeśli nie, popraw regex.
 
 ## Build + run
 
-```
 npm install
 npm run build
-npm start                # stdio transport
+npm start # stdio transport
 
-npm run drift            # offline - spójność INSTRUCTIONS/TOOLS/ErrorCode
-npm run test:offline     # offline - walidacja sum kontrolnych, formatowanie
-npm run smoke            # LIVE - wl-api.mf.gov.pl, zużywa realny dzienny limit
-```
+npm run drift # offline - spójność INSTRUCTIONS/TOOLS/ErrorCode
+npm run test:offline # offline - walidacja sum kontrolnych, formatowanie
+npm run smoke # LIVE - wl-api.mf.gov.pl, zużywa realny dzienny limit
+
 
 ## Konfiguracja Claude Desktop
 

@@ -12,12 +12,20 @@ import {
     isValidRegonChecksum,
     isValidBankAccountFormat,
     isValidDateFormat,
+    isValidNrbChecksum,
+    isFutureDate,
+    normalizeNip,
+    normalizeAccount,
+    todayISO,
 } from "../dist/validate.js";
 import {
     buildSubjectCitation,
     formatSubject,
     looksLikeDailyLimitError,
     looksLikeInvalidAccountMessage,
+    formatAccounts,
+    formatPersons,
+    parseMfError,
 } from "../dist/format.js";
 
 let passed = 0;
@@ -177,6 +185,52 @@ check("formatSubject nie wysypuje sie na podmiocie bez REGON/KRS/adresu", () => 
     const minimal = { name: "JAN KOWALSKI", nip: "1111111111", statusVat: "Niezarejestrowany" };
     const text = formatSubject(minimal, "req-456", "05-08-2026 10:00:00", "2026-08-05");
     assert.ok(text.includes("brak"));
+});
+
+// --- 1.1.0: walidacja NRB, daty, strefa Europe/Warsaw, prefiks PL ---
+check("NRB: poprawna suma kontrolna (przyklad PL61 1090 1014 0000 0712 1981 2874)", () => {
+    assert.equal(isValidNrbChecksum("61109010140000071219812874"), true);
+});
+check("NRB: zmieniona cyfra i same zera odrzucone lokalnie", () => {
+    assert.equal(isValidNrbChecksum("61109010140000071219812875"), false);
+    assert.equal(isValidNrbChecksum("00000000000000000000000000"), false);
+});
+check("normalizeAccount/normalizeNip usuwaja prefiks PL i spacje", () => {
+    assert.equal(normalizeAccount("PL61 1090 1014 0000 0712 1981 2874"), "61109010140000071219812874");
+    assert.equal(normalizeNip("PL 774-000-14-54"), "7740001454");
+});
+check("Data nieistniejaca (31 lutego) odrzucona - Date.parse ja przepuszczal", () => {
+    assert.equal(isValidDateFormat("2026-02-31"), false);
+    assert.equal(isValidDateFormat("2028-02-29"), true);
+});
+check("todayISO liczy dzien wg Europe/Warsaw, nie UTC", () => {
+    assert.equal(todayISO(new Date("2026-12-31T23:30:00Z")), "2027-01-01"); // zima, UTC+1
+    assert.equal(todayISO(new Date("2026-07-01T22:30:00Z")), "2026-07-02"); // lato, UTC+2
+    assert.equal(todayISO(new Date("2026-07-01T21:30:00Z")), "2026-07-01");
+});
+check("isFutureDate wzgledem dnia w Polsce", () => {
+    const now = new Date("2026-12-31T23:30:00Z");
+    assert.equal(isFutureDate("2027-01-01", now), false);
+    assert.equal(isFutureDate("2027-01-02", now), true);
+});
+check("formatAccounts: limit, laczna liczba, pytany rachunek pierwszy", () => {
+    const acc = Array.from({ length: 30 }, (_, i) => String(i).padStart(26, "0"));
+    const r = formatAccounts(acc, 5, acc[20]);
+    assert.equal(r.total, 30);
+    assert.equal(r.listed.length, 5);
+    assert.equal(r.listed[0], acc[20]);
+    assert.ok(r.text.includes("pokazano 5 z 30"));
+    assert.equal(formatAccounts([], 10).text, "brak zarejestrowanych (0)");
+});
+check("formatPersons: pusta lista vs brak pola vs companyName", () => {
+    assert.ok(formatPersons("Reprezentanci", []).includes("pusta lista w wykazie MF"));
+    assert.ok(formatPersons("Reprezentanci", undefined).includes("pole nieobecne"));
+    assert.ok(formatPersons("Wspolnicy", [{ companyName: "X SA", nip: "1" }]).includes("X SA (NIP 1)"));
+    assert.ok(formatPersons("Reprezentanci", [{ firstName: "JAN", lastName: "K" }]).includes("JAN K"));
+});
+check("parseMfError czyta {code, message} MF", () => {
+    assert.deepEqual(parseMfError('{"code":"WL-113","message":"Pole NIP ma nieprawidlowa dlugosc"}'), { code: "WL-113", message: "Pole NIP ma nieprawidlowa dlugosc" });
+    assert.equal(parseMfError("<html>"), null);
 });
 
 console.log(`\n${passed} testów przeszło.`);

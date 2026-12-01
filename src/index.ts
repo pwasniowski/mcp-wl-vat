@@ -35,19 +35,27 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
     normalizeDigits,
+    normalizeNip,
+    normalizeAccount,
     isValidNipFormat,
     isValidNipChecksum,
     isValidRegonFormat,
     isValidRegonChecksum,
     isValidBankAccountFormat,
+    isValidNrbChecksum,
     isValidDateFormat,
+    isFutureDate,
     todayISO,
 } from "./validate.js";
 import {
     buildSubjectCitation,
     formatSubject,
+    formatAccounts,
+    parseMfError,
     looksLikeDailyLimitError,
     looksLikeInvalidAccountMessage,
+    DEFAULT_MAX_ACCOUNTS,
+    MAX_MAX_ACCOUNTS,
     type WlSubject,
 } from "./format.js";
 
@@ -55,9 +63,10 @@ import {
 // HTTP client
 // ---------------------------------------------------------------------------
 
-const BASE_URL = "https://wl-api.mf.gov.pl";
+// WL_BASE_URL nadpisuje zrodlo - wylacznie testy offline na lokalnej atrapie API MF.
+const BASE_URL = (process.env.WL_BASE_URL ?? "https://wl-api.mf.gov.pl").replace(/\/+$/, "");
 const HTTP_TIMEOUT_MS = 30000;
-const DEFAULT_USER_AGENT = "mcp-wl-vat/1.0 (Legal Link, +https://github.com/PiotrWasniowski/mcp-wl-vat)";
+const DEFAULT_USER_AGENT = "mcp-wl-vat/1.1 (Legal Link, +https://github.com/pwasniowski/mcp-wl-vat)";
 
 interface WlApiEnvelope<T> {
     result: T;
@@ -106,8 +115,11 @@ async function apiGet<T>(path: string): Promise<T> {
             // MF czasem zwraca blad jako JSON z polami code/message nawet przy
             // nie-2xx. Sprobuj go odczytac, ale nie polegaj na konkretnym
             // ksztalcie - patrz komentarz przy looksLikeDailyLimitError.
+            // Czytelny komunikat MF (`{code: "WL-1xx", message}`) zamiast surowego JSON-a.
+            const mf = parseMfError(bodyText);
+            const opis = mf ? [mf.code, mf.message].filter(Boolean).join(": ") : bodyText.slice(0, 300);
             throw new UpstreamError(
-                `HTTP ${res.status} ${res.statusText}: ${bodyText.slice(0, 300)}`,
+                `HTTP ${res.status} ${res.statusText}: ${opis}`,
                 looksLikeDailyLimitError(bodyText),
                 looksLikeInvalidAccountMessage(bodyText),
             );
@@ -120,7 +132,17 @@ async function apiGet<T>(path: string): Promise<T> {
         if (looksLikeInvalidAccountMessage(bodyText)) {
             throw new UpstreamError(bodyText.slice(0, 300), false, true);
         }
-        return JSON.parse(bodyText) as T;
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(bodyText);
+        } catch {
+            throw new UpstreamError(`MF oddalo odpowiedz, ktora nie jest JSON-em: ${bodyText.slice(0, 120)}`, false);
+        }
+        const result = (parsed as { result?: unknown } | null)?.result;
+        if (!result || typeof result !== "object") {
+            throw new UpstreamError("MF oddalo JSON bez obiektu 'result' (zmiana kontraktu API?)", false);
+        }
+        return parsed as T;
     } finally {
         clearTimeout(timer);
     }
@@ -195,9 +217,10 @@ const TOOLS = [
         description:
             "Sprawdza podmiot w Wykazie Podatnikow VAT (biala lista) po numerze NIP. " +
             "Zwraca status VAT (czynny/zwolniony/niezarejestrowany), nazwe, REGON, KRS, " +
-            "adres, daty rejestracji/wykreslenia i zarejestrowane rachunki bankowe. " +
+            "adres, daty rejestracji/wykreslenia, reprezentantow/prokurentow/wspolnikow oraz " +
+            "rachunki bankowe (laczna liczba + max `max_accounts` pozycji, domyslnie 10). " +
             "Liczy sie do dziennego limitu metody `search` (100/dzien z jednego IP). " +
-            "Bledy: `invalid_nip`, `invalid_date`, `not_found`, `rate_limit_daily`, `upstream_error`.",
+            "Bledy: `invalid_nip`, `invalid_date`, `invalid_arg`, `not_found`, `rate_limit_daily`, `upstream_error`.",
         inputSchema: {
             type: "object",
             properties: {
@@ -207,7 +230,15 @@ const TOOLS = [
                 },
                 date: {
                     type: "string",
-                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj.",
+                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj (Europe/Warsaw).",
+                },
+                max_accounts: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: 500,
+                    description:
+                        "Ile rachunkow bankowych wypisac (domyslnie 10; 0 = tylko liczba). Duze spolki maja ich 250+ - " +
+                        "zawsze podawana jest laczna liczba; konkretny rachunek sprawdzaj przez `check_nip_bank_account`.",
                 },
             },
             required: ["nip"],
@@ -220,7 +251,7 @@ const TOOLS = [
             "Jak `search_nip`, ale wyszukiwanie po numerze REGON (9 lub 14 cyfr) - " +
             "przydatne, gdy znasz REGON klienta/kontrahenta, a nie NIP. " +
             "Liczy sie do tego samego dziennego limitu metody `search`. " +
-            "Bledy: `invalid_regon`, `invalid_date`, `not_found`, `rate_limit_daily`, `upstream_error`.",
+            "Bledy: `invalid_regon`, `invalid_date`, `invalid_arg`, `not_found`, `rate_limit_daily`, `upstream_error`.",
         inputSchema: {
             type: "object",
             properties: {
@@ -230,7 +261,15 @@ const TOOLS = [
                 },
                 date: {
                     type: "string",
-                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj.",
+                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj (Europe/Warsaw).",
+                },
+                max_accounts: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: 500,
+                    description:
+                        "Ile rachunkow bankowych wypisac (domyslnie 10; 0 = tylko liczba). Duze spolki maja ich 250+ - " +
+                        "zawsze podawana jest laczna liczba; konkretny rachunek sprawdzaj przez `check_nip_bank_account`.",
                 },
             },
             required: ["regon"],
@@ -241,11 +280,11 @@ const TOOLS = [
         annotations: READ_ONLY_ANNOTATIONS,
         description:
             "Znajduje podmiot(y), do ktorych przypisany jest dany rachunek bankowy " +
-            "(26 cyfr, format NRB, bez 'PL' na poczatku). Przydatne, gdy masz numer " +
+            "(26 cyfr NRB; spacje i prefiks 'PL' sa usuwane, suma kontrolna sprawdzana lokalnie). Przydatne, gdy masz numer " +
             "konta z faktury i chcesz sprawdzic, czy zgadza sie z bialla lista PRZED " +
             "przelewem (transakcje >15 000 zl na konto poza wykazem = brak KUP + " +
             "odpowiedzialnosc solidarna VAT). Liczy sie do limitu metody `search`. " +
-            "Bledy: `invalid_bank_account`, `invalid_date`, `not_found`, `rate_limit_daily`, `upstream_error`.",
+            "Bledy: `invalid_bank_account`, `invalid_date`, `invalid_arg`, `not_found`, `rate_limit_daily`, `upstream_error`.",
         inputSchema: {
             type: "object",
             properties: {
@@ -255,7 +294,15 @@ const TOOLS = [
                 },
                 date: {
                     type: "string",
-                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj.",
+                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj (Europe/Warsaw).",
+                },
+                max_accounts: {
+                    type: "integer",
+                    minimum: 0,
+                    maximum: 500,
+                    description:
+                        "Ile rachunkow bankowych wypisac (domyslnie 10; 0 = tylko liczba). Duze spolki maja ich 250+ - " +
+                        "zawsze podawana jest laczna liczba; konkretny rachunek sprawdzaj przez `check_nip_bank_account`.",
                 },
             },
             required: ["bank_account"],
@@ -283,7 +330,7 @@ const TOOLS = [
                 },
                 date: {
                     type: "string",
-                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj.",
+                    description: "Data weryfikacji YYYY-MM-DD. Domyslnie dzisiaj (Europe/Warsaw).",
                 },
             },
             required: ["nip", "bank_account"],
@@ -311,15 +358,21 @@ const INSTRUCTIONS = `Ten serwer MCP udostepnia polska biala liste podatnikow VA
 
 - NIP: 10 cyfr + suma kontrolna (wagi 6,5,7,2,3,4,5,6,7, mod 11). Zly NIP odrzucany lokalnie jako \`invalid_nip\`, bez zuzywania limitu dziennego.
 - REGON: 9 lub 14 cyfr, suma kontrolna sprawdzana dla REGON-9.
-- Rachunek bankowy: 26 cyfr (NRB), bez prefiksu PL.
-- Data: YYYY-MM-DD, domyslnie dzisiaj.
+- Rachunek bankowy: 26 cyfr (NRB) + suma kontrolna mod 97 liczona LOKALNIE; spacje, myslniki i prefiks PL sa usuwane.
+- Data: YYYY-MM-DD, istniejaca data kalendarzowa, nie z przyszlosci; domyslnie dzisiaj wg czasu polskiego (Europe/Warsaw).
+
+## Rachunki i osoby w wyniku
+
+- Duze spolki maja w wykazie setki rachunkow. \`search_nip\` / \`search_regon\` / \`search_bank_account\` wypisuja laczna liczbe + najwyzej \`max_accounts\` pozycji (domyslnie 10). Nie podnos \`max_accounts\` bez potrzeby - do sprawdzenia konkretnego rachunku uzyj \`check_nip_bank_account\`.
+- Reprezentanci (\`representatives\`), prokurenci (\`authorizedClerks\`) i wspolnicy (\`partners\`) z wykazu MF. "Pusta lista w wykazie" = MF nie opublikowal danych (czeste dla duzych spolek), NIE brak reprezentantow - sklad organow sprawdzaj w KRS.
 
 ## Iteracja po bledach
 
 Tool zwraca \`isError: true\` + tekst z prefixem \`[code]\`. Kody:
 - \`missing_arg\` - brakujacy wymagany parametr.
-- \`invalid_nip\` / \`invalid_regon\` / \`invalid_date\` - zly format lub suma kontrolna wykryta LOKALNIE. Nie wysylano zapytania do MF, limit dzienny nie zostal zuzyty.
-- \`invalid_bank_account\` - dwa mozliwe momenty: (a) lokalnie, zla dlugosc (nie 26 cyfr) - limit nie zuzyty; (b) po stronie MF, kod WL-111 - numer ma poprawna dlugosc, ale zla suma kontrolna NRB (potwierdzone empirycznie - ten serwer NIE liczy sam sumy NRB, polega na MF). W tym drugim przypadku zapytanie JUZ zuzylo slot z limitu.
+- \`invalid_arg\` - parametr spoza zakresu (np. \`max_accounts\` nie jest liczba calkowita 0-500).
+- \`invalid_nip\` / \`invalid_regon\` / \`invalid_date\` - zly format lub suma kontrolna wykryta LOKALNIE (data: tez nieistniejaca albo przyszla). Nie wysylano zapytania do MF, limit dzienny nie zostal zuzyty.
+- \`invalid_bank_account\` - dwa mozliwe momenty: (a) lokalnie: zla dlugosc (nie 26 cyfr) albo zla suma kontrolna NRB - limit nie zuzyty; (b) po stronie MF, kod WL-111 (siatka bezpieczenstwa, gdyby MF odrzucil numer, ktory przeszedl walidacje lokalna) - wtedy zapytanie JUZ zuzylo slot z limitu.
 - \`not_found\` - podmiot nie istnieje w wykazie na podana date (subject=null w odpowiedzi MF). To NIE znaczy "nieaktywny podatnik VAT" - moze nie byc go w rejestrze wcale (np. osoba fizyczna nieprowadzaca dzialalnosci).
 - \`rate_limit_daily\` - lokalny budzet (search_nip/regon/bank_account) LUB realny limit MF zostal wyczerpany. Nie retry'uj w tej samej sesji - poczekaj do polnocy.
 - \`upstream_error\` - inny blad komunikacji z MF (timeout, 5xx, format odpowiedzi). Retry raz przed surface do uzytkownika.
@@ -336,6 +389,7 @@ Tool zwraca \`isError: true\` + tekst z prefixem \`[code]\`. Kody:
 
 type ErrorCode =
     | "missing_arg"
+    | "invalid_arg"
     | "invalid_nip"
     | "invalid_regon"
     | "invalid_bank_account"
@@ -353,11 +407,94 @@ function errorResult(text: string, code: ErrorCode) {
 }
 
 function dateOrToday(args: Record<string, unknown>): { date: string } | { error: ReturnType<typeof errorResult> } {
-    if (args.date === undefined) return { date: todayISO() };
-    if (typeof args.date !== "string" || !isValidDateFormat(args.date)) {
-        return { error: errorResult("parametr 'date' musi byc w formacie YYYY-MM-DD.", "invalid_date") };
+    if (args.date === undefined || args.date === null || args.date === "") return { date: todayISO() };
+    if (typeof args.date !== "string" || !isValidDateFormat(args.date.trim())) {
+        return {
+            error: errorResult(
+                "parametr 'date' musi byc istniejaca data w formacie YYYY-MM-DD.",
+                "invalid_date",
+            ),
+        };
     }
-    return { date: args.date };
+    const date = args.date.trim();
+    if (isFutureDate(date)) {
+        return {
+            error: errorResult(
+                `data ${date} jest z przyszlosci (dzis w Polsce: ${todayISO()}); wykaz MF nie odpowiada na daty przyszle.`,
+                "invalid_date",
+            ),
+        };
+    }
+    return { date };
+}
+
+function maxAccountsArg(
+    args: Record<string, unknown>,
+): { max: number } | { error: ReturnType<typeof errorResult> } {
+    const raw = args.max_accounts;
+    if (raw === undefined || raw === null || raw === "") return { max: DEFAULT_MAX_ACCOUNTS };
+    const n = typeof raw === "string" ? Number(raw) : raw;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > MAX_MAX_ACCOUNTS) {
+        return {
+            error: errorResult(
+                `parametr 'max_accounts' musi byc liczba calkowita 0-${MAX_MAX_ACCOUNTS} (podano: ${String(raw)}).`,
+                "invalid_arg",
+            ),
+        };
+    }
+    return { max: n };
+}
+
+function validateAccount(raw: unknown, account: string): ReturnType<typeof errorResult> | null {
+    if (!isValidBankAccountFormat(account)) {
+        return errorResult(
+            `'${String(raw)}' nie jest poprawnym numerem rachunku (wymagane 26 cyfr NRB; prefiks PL i spacje sa usuwane).`,
+            "invalid_bank_account",
+        );
+    }
+    if (!isValidNrbChecksum(account)) {
+        return errorResult(
+            `'${String(raw)}' ma bledna sume kontrolna NRB (sprawdzone lokalnie - MF odrzucilby go kodem WL-111). ` +
+                "Sprawdz, czy numer zostal poprawnie przepisany z faktury. Limit dzienny nie zostal zuzyty.",
+            "invalid_bank_account",
+        );
+    }
+    return null;
+}
+
+/** Skrot podmiotu do structuredContent: liczby zamiast pelnych list (kontekst modelu). */
+function subjectSummary(subject: WlSubject, maxAccounts: number, highlight?: string) {
+    const acc = formatAccounts(subject.accountNumbers, maxAccounts, highlight);
+    const count = (l: unknown) => (Array.isArray(l) ? l.length : null);
+    return {
+        nip: subject.nip,
+        accounts_total: acc.total,
+        accounts_listed: acc.listed,
+        representatives_count: count(subject.representatives),
+        authorized_clerks_count: count(subject.authorizedClerks),
+        partners_count: count(subject.partners),
+    };
+}
+
+function subjectResult(
+    subject: WlSubject,
+    requestId: string,
+    requestDateTime: string,
+    date: string,
+    maxAccounts: number,
+) {
+    return {
+        content: [
+            {
+                type: "text" as const,
+                text: formatSubject(subject, requestId, requestDateTime, date, { maxAccounts }),
+            },
+        ],
+        structuredContent: {
+            citations: [buildSubjectCitation(subject, date, requestId)],
+            subject: subjectSummary(subject, maxAccounts),
+        },
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +505,7 @@ async function handleSearchNip(args: Record<string, unknown>) {
     if (typeof args.nip !== "string") {
         return errorResult("parametr 'nip' jest wymagany (10 cyfr).", "missing_arg");
     }
-    const nip = normalizeDigits(args.nip);
+    const nip = normalizeNip(args.nip);
     if (!isValidNipChecksum(nip)) {
         return errorResult(
             `'${args.nip}' nie jest poprawnym NIP-em (zly format albo zla suma kontrolna).`,
@@ -378,6 +515,8 @@ async function handleSearchNip(args: Record<string, unknown>) {
     const dateResult = dateOrToday(args);
     if ("error" in dateResult) return dateResult.error;
     const { date } = dateResult;
+    const maxResult = maxAccountsArg(args);
+    if ("error" in maxResult) return maxResult.error;
 
     const budget = consumeSearchBudget();
     if (!budget.ok) return errorResult(budget.message, "rate_limit_daily");
@@ -387,10 +526,7 @@ async function handleSearchNip(args: Record<string, unknown>) {
     if (!subject) {
         return errorResult(`NIP ${nip} nie znaleziony w wykazie na dzien ${date}.`, "not_found");
     }
-    return {
-        content: [{ type: "text" as const, text: formatSubject(subject, requestId, requestDateTime, date) }],
-        structuredContent: { citations: [buildSubjectCitation(subject, date, requestId)] },
-    };
+    return subjectResult(subject, requestId, requestDateTime, date, maxResult.max);
 }
 
 async function handleSearchRegon(args: Record<string, unknown>) {
@@ -404,6 +540,8 @@ async function handleSearchRegon(args: Record<string, unknown>) {
     const dateResult = dateOrToday(args);
     if ("error" in dateResult) return dateResult.error;
     const { date } = dateResult;
+    const maxResult = maxAccountsArg(args);
+    if ("error" in maxResult) return maxResult.error;
 
     const budget = consumeSearchBudget();
     if (!budget.ok) return errorResult(budget.message, "rate_limit_daily");
@@ -413,23 +551,21 @@ async function handleSearchRegon(args: Record<string, unknown>) {
     if (!subject) {
         return errorResult(`REGON ${regon} nie znaleziony w wykazie na dzien ${date}.`, "not_found");
     }
-    return {
-        content: [{ type: "text" as const, text: formatSubject(subject, requestId, requestDateTime, date) }],
-        structuredContent: { citations: [buildSubjectCitation(subject, date, requestId)] },
-    };
+    return subjectResult(subject, requestId, requestDateTime, date, maxResult.max);
 }
 
 async function handleSearchBankAccount(args: Record<string, unknown>) {
     if (typeof args.bank_account !== "string") {
         return errorResult("parametr 'bank_account' jest wymagany (26 cyfr).", "missing_arg");
     }
-    const account = normalizeDigits(args.bank_account);
-    if (!isValidBankAccountFormat(account)) {
-        return errorResult(`'${args.bank_account}' nie jest poprawnym numerem rachunku (wymagane 26 cyfr).`, "invalid_bank_account");
-    }
+    const account = normalizeAccount(args.bank_account);
+    const accountError = validateAccount(args.bank_account, account);
+    if (accountError) return accountError;
     const dateResult = dateOrToday(args);
     if ("error" in dateResult) return dateResult.error;
     const { date } = dateResult;
+    const maxResult = maxAccountsArg(args);
+    if ("error" in maxResult) return maxResult.error;
 
     const budget = consumeSearchBudget();
     if (!budget.ok) return errorResult(budget.message, "rate_limit_daily");
@@ -444,13 +580,21 @@ async function handleSearchBankAccount(args: Record<string, unknown>) {
             "not_found",
         );
     }
-    const text = subjects
-        .map((s) => formatSubject(s, requestId, requestDateTime, date))
-        .join("\n\n---\n\n");
+    const text =
+        `Rachunek ${account}: przypisany do ${subjects.length} podmiot(ow) w wykazie na dzien ${date}.\n\n` +
+        subjects
+            .map((s) =>
+                formatSubject(s, requestId, requestDateTime, date, {
+                    maxAccounts: maxResult.max,
+                    highlightAccount: account,
+                }),
+            )
+            .join("\n\n---\n\n");
     return {
         content: [{ type: "text" as const, text }],
         structuredContent: {
             citations: subjects.map((s) => buildSubjectCitation(s, date, requestId)),
+            subjects: subjects.map((s) => subjectSummary(s, maxResult.max, account)),
         },
     };
 }
@@ -462,14 +606,13 @@ async function handleCheckNipBankAccount(args: Record<string, unknown>) {
     if (typeof args.bank_account !== "string") {
         return errorResult("parametr 'bank_account' jest wymagany.", "missing_arg");
     }
-    const nip = normalizeDigits(args.nip);
+    const nip = normalizeNip(args.nip);
     if (!isValidNipChecksum(nip)) {
         return errorResult(`'${args.nip}' nie jest poprawnym NIP-em.`, "invalid_nip");
     }
-    const account = normalizeDigits(args.bank_account);
-    if (!isValidBankAccountFormat(account)) {
-        return errorResult(`'${args.bank_account}' nie jest poprawnym numerem rachunku (wymagane 26 cyfr).`, "invalid_bank_account");
-    }
+    const account = normalizeAccount(args.bank_account);
+    const accountError = validateAccount(args.bank_account, account);
+    if (accountError) return accountError;
     const dateResult = dateOrToday(args);
     if ("error" in dateResult) return dateResult.error;
     const { date } = dateResult;
@@ -509,7 +652,7 @@ Wyszukiwarka: https://www.podatki.gov.pl/wykaz-podatnikow-vat-wyszukiwarka/`;
 // ---------------------------------------------------------------------------
 
 const server = new Server(
-    { name: "mcp-wl-vat", version: "1.0.0" },
+    { name: "mcp-wl-vat", version: "1.1.0" },
     { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
 );
 
@@ -557,7 +700,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
                 );
             }
             return errorResult(
-                `Blad komunikacji z wl-api.mf.gov.pl: ${err.message}. Sprobuj ponownie za chwile.`,
+                `Blad odpowiedzi wl-api.mf.gov.pl: ${err.message}. Jesli to blad walidacji MF (WL-1xx), ` +
+                    "popraw parametr; w innym razie sprobuj ponownie raz za chwile.",
                 "upstream_error",
             );
         }

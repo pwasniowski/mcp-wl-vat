@@ -3,7 +3,39 @@
 MCP server dla polskiej **białej listy podatników VAT** (Wykaz Podatników VAT) przez
 oficjalne, bezpłatne API Ministerstwa Finansów (`wl-api.mf.gov.pl`). Zero kluczy API.
 
-Autor: Piotr Waśniowski, Legal Link.
+Autor: Piotr Waśniowski, Legal Link. Repozytorium: [github.com/pwasniowski/mcp-wl-vat](https://github.com/pwasniowski/mcp-wl-vat)
+(paczka npm: `@legal-link/mcp-wl-vat`).
+
+## Instalacja
+
+Wymaga Node 18+.
+
+### Uruchomienie prosto z GitHuba (bez wydania na npm)
+
+```bash
+npx -y github:pwasniowski/mcp-wl-vat
+```
+
+`npx` klonuje repo, instaluje zależności i buduje `dist/` skryptem `prepare`, po czym startuje
+serwer stdio. Konkretną wersję przypniesz przez `github:pwasniowski/mcp-wl-vat#<tag-lub-commit>`.
+
+### Claude Desktop
+
+Dopisz do `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`,
+Windows: `%APPDATA%\Claude\`) i zrestartuj Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "wl-vat": {
+      "command": "npx",
+      "args": ["-y", "github:pwasniowski/mcp-wl-vat"]
+    }
+  }
+}
+```
+
+Po publikacji na npm to samo działa z `"args": ["-y", "@legal-link/mcp-wl-vat"]`.
 
 Zbudowany dla Legal Link, w konwencji tego samego fleetu co `mcp-saos` / `mcp-krs` /
 `mcp-nsa` / `mcp-isap` / `mcp-eu-sparql` (MateMatic) — ten sam kontrakt
@@ -24,15 +56,29 @@ Braki, które zdecydowały o budowie od zera:
 
 ## Tools
 
-- **`search_nip(nip, date?)`** — status VAT + dane podmiotu po NIP.
-- **`search_regon(regon, date?)`** — jak wyżej, po REGON.
-- **`search_bank_account(bank_account, date?)`** — jaki podmiot ma przypisany dany rachunek.
+- **`search_nip(nip, date?, max_accounts?)`** — status VAT + dane podmiotu po NIP.
+- **`search_regon(regon, date?, max_accounts?)`** — jak wyżej, po REGON.
+- **`search_bank_account(bank_account, date?, max_accounts?)`** — jaki podmiot ma przypisany dany rachunek
+  (pytany rachunek wypisany jako pierwszy).
 - **`check_nip_bank_account(nip, bank_account, date?)`** — TAK/NIE: czy dany rachunek jest
   przypisany do danego NIP. Wyższy dzienny limit (5000) niż metoda `search` (100) —
   preferowany, gdy znasz oba identyfikatory.
 
 Każda odpowiedź zawiera `structuredContent.citations`:
-`{ title, url, nip, regon, krs, status_vat, checked_date, request_id }`.
+`{ title, url, nip, regon, krs, status_vat, checked_date, request_id, accounts_total }`.
+
+**Rachunki bankowe.** Duże spółki mają w wykazie po 250+ rachunków. Narzędzia `search_*` podają
+zawsze łączną liczbę rachunków i wypisują najwyżej `max_accounts` pozycji (domyślnie 10,
+0 = tylko liczba, maks. 500). Konkretny rachunek sprawdzaj przez `check_nip_bank_account`.
+
+**Osoby.** Wypisywane są wszystkie trzy listy z API MF: `representatives` (reprezentanci),
+`authorizedClerks` (prokurenci), `partners` (wspólnicy) — `firstName`/`lastName` albo
+`companyName`, plus NIP/PESEL, jeśli MF je poda. Pusta lista jest opisana wprost jako „pusta lista
+w wykazie MF” (MF często nie publikuje tych danych dla dużych spółek — to nie znaczy, że
+podmiot nie ma reprezentantów; skład organów sprawdzisz w KRS).
+
+**Data.** `date` domyślnie = dzisiaj wg czasu polskiego (Europe/Warsaw); data musi istnieć
+w kalendarzu i nie może być z przyszłości (sprawdzane lokalnie).
 
 ## Ochrona przed limitem dziennym
 
@@ -42,17 +88,16 @@ MF (90/100 dla `search`, 4800/5000 dla `check`). To siatka bezpieczeństwa, nie 
 nie chroni przed przekroczeniem realnego limitu MF, jeśli kilka osób w biurze pyta
 niezależnie z tego samego adresu IP.
 
-Walidacja NIP/REGON/rachunku (z sumami kontrolnymi) odbywa się **przed** wysłaniem
-zapytania — literówka nie zużywa slotu z dziennego budżetu.
+Walidacja NIP/REGON/rachunku (z sumami kontrolnymi, w tym NRB mod 97) i daty odbywa się
+**przed** wysłaniem zapytania — literówka nie zużywa slotu z dziennego budżetu. Prefiks `PL`
+i spacje w NIP/rachunku są usuwane.
 
 ## Potwierdzone empirycznie (2026-08-05, live test na produkcyjnym API)
 
 - **WL-111** ("Nieprawidłowy numer konta bankowego") — realny kod błędu MF, zwracany gdy
-  numer rachunku ma poprawną długość (26 cyfr) ale błędną sumę kontrolną NRB. Ten serwer
-  **nie liczy sam** sumy kontrolnej NRB (mod 97 z formatowaniem liter PL) — poprawnie
-  mapuje odpowiedź MF na kod `invalid_bank_account`, ale samo zapytanie już zużywa slot
-  z dziennego limitu (w przeciwieństwie do błędów wykrytych czysto lokalnie, np. zła
-  długość czy zły NIP).
+  numer rachunku ma poprawną długość (26 cyfr) ale błędną sumę kontrolną NRB. Od 1.1.0
+  serwer liczy sumę NRB **lokalnie** (taki numer nie zużywa już slotu z limitu); mapowanie
+  WL-111 na `invalid_bank_account` zostaje jako siatka bezpieczeństwa.
 - `search_nip` na prawdziwym NIP (ORLEN, 7740001454) zwraca poprawne dane, zgodne co do
   NIP/REGON/KRS z tym, co zwraca `mcp-krs`.
 
@@ -72,9 +117,10 @@ npm start # stdio transport
 
 npm run drift # offline - spójność INSTRUCTIONS/TOOLS/ErrorCode
 npm run test:offline # offline - walidacja sum kontrolnych, formatowanie
+npm run test:e2e     # offline - serwer przez MCP na lokalnej atrapie API MF (WL_BASE_URL)
 npm run smoke # LIVE - wl-api.mf.gov.pl, zużywa realny dzienny limit
 ```
-## Konfiguracja Claude Desktop
+## Konfiguracja Claude Desktop z lokalnego klona
 
 ```json
 {

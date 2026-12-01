@@ -7,6 +7,16 @@ export function normalizeDigits(s: string): string {
     return s.replace(/[\s-]/g, "");
 }
 
+/** NIP: usuwa spacje/myslniki i opcjonalny prefiks "PL" (format NIP UE). */
+export function normalizeNip(s: string): string {
+    return normalizeDigits(s).replace(/^PL/i, "");
+}
+
+/** Rachunek: usuwa spacje/myslniki i opcjonalny prefiks "PL" (format IBAN) - MF przyjmuje 26 cyfr NRB. */
+export function normalizeAccount(s: string): string {
+    return normalizeDigits(s).replace(/^PL/i, "");
+}
+
 export function isValidNipFormat(nip: string): boolean {
     return /^\d{10}$/.test(nip);
 }
@@ -49,12 +59,47 @@ export function isValidBankAccountFormat(acc: string): boolean {
     return /^\d{26}$/.test(acc);
 }
 
-export function isValidDateFormat(d: string): boolean {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
-    const t = Date.parse(d);
-    return !Number.isNaN(t);
+/**
+ * Suma kontrolna NRB (= IBAN PL bez prefiksu): cyfry 3-26 + "2521" ("PL" -> 25,21) + cyfry 1-2,
+ * mod 97 == 1. Liczona lokalnie, zeby literowka w numerze z faktury nie zuzywala slotu
+ * z dziennego limitu MF (MF i tak odrzuci ja kodem WL-111).
+ */
+export function isValidNrbChecksum(acc: string): boolean {
+    if (!isValidBankAccountFormat(acc)) return false;
+    const rearranged = acc.slice(2) + "2521" + acc.slice(0, 2);
+    let rem = 0;
+    for (const ch of rearranged) rem = (rem * 10 + Number(ch)) % 97;
+    return rem === 1;
 }
 
-export function todayISO(): string {
-    return new Date().toISOString().slice(0, 10);
+/**
+ * YYYY-MM-DD i data RZECZYWISCIE istniejaca. Do 1.0.0 wystarczal `Date.parse`, ktory
+ * przepuszczal np. 2026-02-31 (V8 przewija na 3 marca) - MF dostawal nieistniejaca date.
+ */
+export function isValidDateFormat(d: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+    const t = Date.parse(`${d}T00:00:00Z`);
+    if (Number.isNaN(t)) return false;
+    return new Date(t).toISOString().slice(0, 10) === d;
+}
+
+/**
+ * Dzisiejsza data w strefie Europe/Warsaw (YYYY-MM-DD). Wykaz MF i jego limity dzienne
+ * dzialaja wg czasu polskiego; do 1.0.0 bylo UTC, wiec miedzy 00:00 a 01:00/02:00 czasu
+ * polskiego serwer pytal o WCZORAJ i resetowal lokalny budzet o zlej godzinie.
+ */
+export function todayISO(now: Date = new Date()): string {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Warsaw",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(now);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** Czy data (YYYY-MM-DD) jest pozniejsza niz dzis w Polsce - MF nie odpowiada na daty przyszle. */
+export function isFutureDate(d: string, now: Date = new Date()): boolean {
+    return d > todayISO(now);
 }

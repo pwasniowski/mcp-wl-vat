@@ -1,0 +1,56 @@
+{
+ "_opis": "Fikstura odpowiedzi MF /api/search/nip (mala spolka z wypelnionymi listami osob). Wszystkie dane FIKCYJNE (NIP z poprawna suma kontrolna). NIE jest to zapis odpowiedzi z zywego API.",
+ "result": {
+  "subject": {
+   "name": "PRZYKLADOWA SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ",
+   "nip": "1234563218",
+   "statusVat": "Czynny",
+   "regon": "123456785",
+   "pesel": null,
+   "krs": "0000999999",
+   "residenceAddress": null,
+   "workingAddress": "UL. TESTOWA 1, 00-001 WARSZAWA",
+   "representatives": [
+    {
+     "companyName": null,
+     "firstName": "JAN",
+     "lastName": "PRZYKLADOWY",
+     "nip": null,
+     "pesel": null
+    }
+   ],
+   "authorizedClerks": [
+    {
+     "companyName": null,
+     "firstName": "ANNA",
+     "lastName": "TESTOWA",
+     "nip": null,
+     "pesel": null
+    }
+   ],
+   "partners": [
+    {
+     "companyName": "HOLDING PRZYKLADOWY SA",
+     "firstName": null,
+     "lastName": null,
+     "nip": "5260250995",
+     "pesel": null
+    }
+   ],
+   "registrationLegalDate": "2015-01-02",
+   "registrationDenialBasis": null,
+   "registrationDenialDate": null,
+   "restorationBasis": null,
+   "restorationDate": null,
+   "removalBasis": null,
+   "removalDate": null,
+   "accountNumbers": [
+    "65109010147000000000000000",
+    "40109010147000000000007919"
+   ],
+   "hasVirtualAccounts": false
+  },
+  "requestDateTime": "01-12-2026 10:01:00",
+  "requestId": "FiKcJa-0002"
+ }
+}

@@ -105,7 +105,8 @@ async function runSmoke() {
     console.log("\nTEST 4: check_nip_bank_account - ORLEN + zmyslony numer konta (same zera)");
     // POTWIERDZONE EMPIRYCZNIE (2026-08-05): MF odrzuca numery ze zla suma
     // kontrolna NRB kodem WL-111, NIEZALEZNIE od poprawnej dlugosci 26 cyfr.
-    // Oczekujemy WIEC bledu invalid_bank_account, NIE wyniku "NIE przypisany".
+    // Od 1.1.0 suma NRB jest sprawdzana LOKALNIE, wiec ten przypadek konczy sie
+    // tym samym kodem invalid_bank_account BEZ zapytania do MF.
     const check = await send("tools/call", {
         name: "check_nip_bank_account",
         arguments: { nip: "7740001454", bank_account: "00000000000000000000000000" },

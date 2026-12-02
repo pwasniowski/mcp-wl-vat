@@ -1,5 +1,27 @@
 # mcp-wl-vat
 
+## Instalacja (zalecana, Windows / macOS / Linux)
+
+Jednorazowo w terminalu (wymaga Node.js 20+):
+
+```bash
+npm install -g https://github.com/pwasniowski/mcp-wl-vat/archive/refs/heads/main.tar.gz
+```
+
+Potem w `claude_desktop_config.json` (sciezke do folderu sprawdzisz komenda `npm root -g`):
+
+```json
+"wl-vat": { "command": "node", "args": ["<npm root -g>/@legal-link/mcp-wl-vat/dist/index.js"] }
+```
+
+Windows, domyslnie: `C:\\Users\\<uzytkownik>\\AppData\\Roaming\\npm\\node_modules\\@legal-link\\mcp-wl-vat\\dist\\index.js`.
+Aktualizacja: ta sama komenda `npm install -g ...`, potem restart Claude.
+
+Gotowy `dist/` jest w repozytorium, wiec instalacja niczego nie kompiluje (kilka sekund).
+Uruchamianie przez `npx -y github:...` (opisane nizej) tez dziala, ale przy pierwszym starcie
+bywa wolniejsze niz limit startu Claude Desktop.
+
+
 MCP server dla polskiej **białej listy podatników VAT** (Wykaz Podatników VAT) przez
 oficjalne, bezpłatne API Ministerstwa Finansów (`wl-api.mf.gov.pl`). Zero kluczy API.
 

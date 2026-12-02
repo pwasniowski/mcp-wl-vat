@@ -1,6 +1,6 @@
 {
   "name": "@legal-link/mcp-wl-vat",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "MCP server - polska biala lista podatnikow VAT przez oficjalne API Ministerstwa Finansow (wl-api.mf.gov.pl)",
   "main": "dist/index.js",
   "type": "module",

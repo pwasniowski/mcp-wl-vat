@@ -523,7 +523,7 @@ Wyszukiwarka: https://www.podatki.gov.pl/wykaz-podatnikow-vat-wyszukiwarka/`;
 // ---------------------------------------------------------------------------
 // Server wiring
 // ---------------------------------------------------------------------------
-const server = new Server({ name: "mcp-wl-vat", version: "1.1.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+const server = new Server({ name: "mcp-wl-vat", version: "1.1.1" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: TOOLS.map((t) => ({
         name: t.name,
@@ -532,6 +532,30 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         annotations: t.annotations,
     })),
 }));
+// Claude Code (i niektore inne klienty MCP) pokazuja modelowi TYLKO structuredContent, gdy jest
+// obecne - pelny tekst odpowiedzi (content[].text) wtedy ginie (zgloszone 2026-12-02: sklad zarzadu,
+// tresc przepisu). Dlatego kazdy wynik z structuredContent dostaje w nim tez pole "text" z pelna trescia.
+export function zPelnymTekstem(wynik) {
+    const r = wynik;
+    const sc = r?.structuredContent;
+    if (!sc || typeof sc !== "object" || Array.isArray(sc) || !Array.isArray(r.content))
+        return wynik;
+    const tekst = r.content.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n\n");
+    if (!tekst)
+        return wynik;
+    const klucz = "text" in sc ? "tresc_pelna" : "text";
+    r.structuredContent = { [klucz]: tekst, ...sc };
+    return wynik;
+}
+{
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const zarejestruj = server.setRequestHandler.bind(server);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    server.setRequestHandler = (schema, handler) => zarejestruj(schema, schema === CallToolRequestSchema
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ? async (...a) => zPelnymTekstem(await handler(...a))
+        : handler);
+}
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
     const a = (args ?? {});
